@@ -13,8 +13,11 @@ import json
 import logging
 import os
 import pickle
-from concurrent.futures import ProcessPoolExecutor
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
+from importlib.metadata import version
 from pathlib import Path
 
 import pandas as pd
@@ -27,6 +30,8 @@ from scenarios import CLIMATES, Scenario, build_model_inputs, climate_inputs
 
 CACHE_DIR = Path(__file__).parent / ".cache"
 CACHE_VERSION = 1  # bump when the levers or the metrics change meaning
+MAX_WORKERS = int(os.environ.get("GRAT_MAX_WORKERS", 2))
+GRAT_VERSION = version("grat")
 
 RECHARGE_COLUMNS = {
     "Total Recharge (AF) Canals": "Canals",
@@ -39,7 +44,7 @@ logging.getLogger("grat").setLevel(logging.ERROR)
 
 
 def _cache_path(scn: Scenario, climate: str):
-    key = json.dumps({"v": CACHE_VERSION, "climate": climate, "levers": scn.model_key()}, sort_keys=True)
+    key = json.dumps({"v": CACHE_VERSION, "grat": GRAT_VERSION, "climate": climate, "levers": scn.model_key()}, sort_keys=True)
     return CACHE_DIR / f"{hashlib.sha1(key.encode()).hexdigest()[:16]}.pkl"
 
 
@@ -88,9 +93,19 @@ def run_one(scn: Scenario, climate: str, use_cache=True):
     return result
 
 
-def _run_job(args):
-    scn_dict, climate = args
-    return run_one(Scenario.from_dict(scn_dict), climate)
+def _run_in_subprocess(scn: Scenario, climate: str):
+    """Runs one job in a fresh Python process, which writes the result to the cache.
+
+    A plain subprocess rather than multiprocessing: under Streamlit, multiprocessing
+    workers re-import the app script on start-up (spawn/forkserver) and break.
+    """
+    subprocess.run(
+        [sys.executable, str(Path(__file__)), json.dumps(scn.to_dict()), climate],
+        cwd=Path(__file__).parent,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
 def run_many(scenarios, climates=CLIMATES, max_workers=None):
@@ -101,10 +116,13 @@ def run_many(scenarios, climates=CLIMATES, max_workers=None):
     """
     jobs = [(s, c) for s in scenarios for c in climates]
     todo = [(s, c) for s, c in jobs if not _cache_path(s, c).exists()]
-    if todo:
-        workers = max_workers or max(1, min(len(todo), (os.cpu_count() or 2) - 1))
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            list(pool.map(_run_job, [(s.to_dict(), c) for s, c in todo]))
+    if len(todo) == 1:
+        run_one(*todo[0])
+    elif todo:
+        # capped: hosted containers can report many CPUs but have little memory
+        workers = max_workers or max(1, min(len(todo), (os.cpu_count() or 2) - 1, MAX_WORKERS))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(lambda job: _run_in_subprocess(*job), todo))
     return {(s.name, c): run_one(s, c) for s, c in jobs}
 
 
@@ -141,3 +159,8 @@ def summarise(results, baseline_name):
         df[f"Δ {col}"] = df[col] - df["Climate"].map(base[col])
     df["Δ recharge %"] = 100 * df["Δ Avg recharge (AF/yr)"] / df["Climate"].map(base["Avg recharge (AF/yr)"])
     return df
+
+
+if __name__ == "__main__":
+    # worker entry point used by run_many: python engine.py '<scenario json>' <climate>
+    run_one(Scenario.from_dict(json.loads(sys.argv[1])), sys.argv[2])

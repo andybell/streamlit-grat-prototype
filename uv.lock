@@ -227,31 +227,17 @@ wheels = [
 
 [[package]]
 name = "grat"
-source = { editable = "../earth-genome-grat" }
+version = "0.3.5"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pandas" },
     { name = "pyogrio" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "numpy", specifier = ">=1.24" },
-    { name = "pandas", specifier = ">=2.1" },
-    { name = "pyogrio", specifier = ">=0.13.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pre-commit", specifier = ">=4.6.2" },
-    { name = "pytest", specifier = ">=9.1.1" },
-    { name = "ruff", specifier = ">=0.16.5" },
-]
-docs = [
-    { name = "mkdocs-api-autonav", specifier = ">=0.4.0" },
-    { name = "mkdocs-material", specifier = ">=9.8.1" },
-    { name = "mkdocstrings", extras = ["python"], specifier = ">=1.0.8" },
+sdist = { url = "https://files.pythonhosted.org/packages/41/07/bba03fe1b0cad8e898c38688cc8b76195f139ea8213207841cde58f56a80/grat-0.3.5.tar.gz", hash = "sha256:acb0e7cab7ddd865cc923cd65bec1603f209c4160f78c47f299d8d5ae547511d", size = 828252, upload-time = "2026-11-30T23:57:45.72Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/98/dd/b3ec4dcb664faa679ae8258cd254bbf65a9b83742a3891527560a596fad8/grat-0.3.5-py3-none-any.whl", hash = "sha256:e978c397d364578e56f54141ba35f9766986f1d2ff7dffd3342b928552d7ae41", size = 749072, upload-time = "2026-11-30T23:57:44.407Z" },
 ]
 
 [[package]]
@@ -273,7 +259,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "altair", specifier = ">=5" },
-    { name = "grat", editable = "../earth-genome-grat" },
+    { name = "grat", specifier = "==0.3.5" },
     { name = "pandas", specifier = ">=2" },
     { name = "streamlit", specifier = ">=1.40" },
 ]

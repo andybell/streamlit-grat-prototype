@@ -17,13 +17,26 @@ WAFR/precipitation inputs.
 
 ```powershell
 uv sync
-uv run streamlit run app.py
+uv run streamlit run app.py --server.address localhost
 ```
 
 Then open <http://localhost:8501>. Press **Load example scenarios** for a starter set,
 or build your own in the sidebar.
 
-grat is installed in editable mode from `../earth-genome-grat`.
+grat is installed from PyPI, pinned in `pyproject.toml`, `uv.lock` and `requirements.txt`
+(keep the three in step). To try a local grat checkout instead, run
+`uv pip install -e ../earth-genome-grat`.
+
+## Deploy to Streamlit Community Cloud
+
+Point the app at this repository with `app.py` as the main file. Dependencies install from
+`uv.lock`, and grat comes from PyPI, so no other repository is needed.
+
+- Parallel runs are capped at 2 processes. To change that, set the `GRAT_MAX_WORKERS`
+  environment variable, for example in the app's secrets or settings.
+- `saved_scenarios.json` and `.cache/` live on the container's disk. They are shared by
+  everyone using the app and are lost when the container restarts. That is fine for a
+  demo; real use would need a proper store.
 
 ## Files
 
