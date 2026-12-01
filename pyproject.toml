@@ -1,0 +1,25 @@
+[project]
+name = "grat-scenario-planning"
+version = "0.1.0"
+description = "Prototype: scenario planning on top of GRAT with the Oak Valley sample data"
+requires-python = ">=3.11"
+dependencies = [
+    "grat",
+    "streamlit>=1.40",
+    "altair>=5",
+    "pandas>=2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+# grat comes from the local checkout, unchanged. Nothing here modifies the package.
+[tool.uv.sources]
+grat = { path = "../earth-genome-grat", editable = true }
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
