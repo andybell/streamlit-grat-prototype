@@ -8,9 +8,11 @@ from pathlib import Path
 
 import altair as alt
 import pandas as pd
+import pydeck as pdk
 import streamlit as st
 
-from engine import run_many, summarise
+import geo
+from engine import dry_years, run_many, summarise
 from scenarios import CLIMATES, FALLOW, CropSwitch, NewBasin, Scenario, example_scenarios, options
 
 SAVED = Path(__file__).parent / "saved_scenarios.json"
@@ -191,7 +193,7 @@ with st.spinner("Running scenarios not yet cached…"):
     results = run_many(scenarios)
 summary = summarise(results, baseline)
 
-tab_compare, tab_detail, tab_notes = st.tabs(["Compare scenarios", "Scenario detail", "Assumptions"])
+tab_compare, tab_map, tab_detail, tab_notes = st.tabs(["Compare scenarios", "Field map", "Scenario detail", "Assumptions"])
 
 # --------------------------------------------------------------------------- compare
 
@@ -249,6 +251,135 @@ with tab_compare:
         | {"Δ recharge %": st.column_config.NumberColumn(format="%+.1f%%")},
     )
     st.download_button("Download table (CSV)", tbl[cols].to_csv(index=False), "grat_scenarios.csv", "text/csv")
+
+# --------------------------------------------------------------------------- field map
+
+MAP_METRICS = {
+    "Recharge per acre (AF/acre/yr)": ("AF per acre", False),
+    "Recharge (AF/yr)": ("Total", False),
+    "Change vs baseline (AF/yr)": ("Change", True),
+    "Change vs baseline per acre (AF/acre/yr)": ("Change per acre", True),
+}
+
+
+def legend_html(ramp, lo, hi, unit, diverging):
+    stops = ", ".join(ramp)
+    mid = '<span style="flex:1;text-align:center">0</span>' if diverging else ""
+    swatch = (
+        '<span style="display:inline-block;width:12px;height:12px;background:{c};'
+        'border:1px solid #c3c2b7;margin:0 4px 0 12px;vertical-align:middle"></span>{t}'
+    )
+    return (
+        '<div style="font-size:0.8rem;color:#52514e;max-width:520px">'
+        f'<div style="height:12px;border-radius:2px;background:linear-gradient(to right, {stops})"></div>'
+        f'<div style="display:flex"><span>{lo:,.2f}</span>{mid}'
+        f'<span style="flex:1;text-align:right">{hi:,.2f}+ {unit}</span></div>'
+        '<div style="margin-top:4px">'
+        + swatch.format(c=geo.NOT_TAKING_PART, t="Not taking part")
+        + swatch.format(c=geo.NOT_BUILT, t="Project not built")
+        + "</div></div>"
+    )
+
+
+with tab_map:
+    c1, c2, c3, c4 = st.columns([3, 2, 2, 3])
+    map_pick = c1.selectbox("Scenario", names, index=len(names) - 1, key="map_scenario")
+    map_climate = c2.radio("Climate", CLIMATES, horizontal=True, key="map_climate")
+    period = c3.selectbox("Years", ["All years", "Dry years", "One year"], key="map_period")
+    metric_label = c4.selectbox("Show", list(MAP_METRICS), key="map_metric")
+    years = None
+    if period == "Dry years":
+        years = dry_years(map_climate)
+    elif period == "One year":
+        years = [st.slider("Water year", 1969, 2018, 1983, key="map_year")]
+
+    column, diverging = MAP_METRICS[metric_label]
+    map_scn = next(s for s in scenarios if s.name == map_pick)
+    g = geo.joined(
+        map_scn,
+        results[(map_pick, map_climate)]["sites"],
+        results[(baseline, map_climate)]["sites"],
+        years,
+    )
+    g["fill"], (lo, hi) = geo.colour(g, column, diverging)
+    g["tt_total"] = g["Total"].map("{:,.1f}".format)
+    g["tt_acre"] = g["AF per acre"].map(lambda v: "–" if pd.isna(v) else f"{v:,.2f}")
+    g["tt_change"] = g["Change"].map("{:+,.1f}".format)
+
+    taking_part = ~g["Status"].str.startswith(("Not taking part", "Not built"))
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Sites taking part", f"{int(taking_part.sum())} of {len(g)}")
+    m2.metric("Recharge on mapped sites", f"{g['Total'].sum():,.0f} AF/yr")
+    m3.metric("Sites gaining vs baseline", int((g["Change"] > 0.01).sum()))
+    m4.metric("Sites losing vs baseline", int((g["Change"] < -0.01).sum()))
+
+    minx, miny, maxx, maxy = g.total_bounds
+    layer = pdk.Layer(
+        "PolygonLayer",
+        geo.polygons(g),
+        get_polygon="coordinates",
+        get_fill_color="fill",
+        get_line_color=[82, 81, 78, 140],
+        line_width_min_pixels=0.5,
+        pickable=True,
+        auto_highlight=True,
+    )
+    tooltip = {
+        "html": (
+            "<b>Field {GRATID}</b> ({PARCEL})<br/>{Status}<br/>Crop: {Crop} · Soil: {SAGBI_CLAS}<br/>"
+            "Acres: {ACRES}<br/>Recharge: {tt_total} AF/yr ({tt_acre} AF/acre)<br/>"
+            "Change vs baseline: {tt_change} AF/yr"
+        ),
+        "style": {"fontFamily": "Aptos, 'Segoe UI', sans-serif", "fontSize": "12px"},
+    }
+    st.pydeck_chart(
+        pdk.Deck(
+            layers=[layer],
+            initial_view_state=pdk.ViewState(
+                latitude=(miny + maxy) / 2, longitude=(minx + maxx) / 2, zoom=11.3, pitch=0
+            ),
+            tooltip=tooltip,
+            map_provider="carto",
+            map_style=None,
+        ),
+        height=560,
+    )
+    unit = "AF/acre/yr" if "acre" in column else "AF/yr"
+    st.markdown(legend_html(geo.DIV if diverging else geo.SEQ, lo, hi, unit, diverging), unsafe_allow_html=True)
+    period_text = {"All years": "averaged over water years 1969–2018", "Dry years": "averaged over the driest quarter of years",
+                   "One year": f"in water year {years[0] if years else ''}"}[period]
+    st.caption(
+        f"Map: {metric_label[0].lower() + metric_label[1:]} for each field and basin in **{map_pick}**, {map_climate} climate, "
+        f"{period_text}. "
+        + ("Blue means more recharge than the baseline, red means less. " if diverging else "Darker blue means more recharge. ")
+        + "The colour scale stops at the 95th percentile. Hover over a field for details. "
+        "New basins added by a scenario have no polygon and are not drawn. The same data is in the table below."
+    )
+
+    table_cols = ["GRATID", "PARCEL", "Status", "Crop", "SAGBI_CLAS", "ACRES", "On-farm", "In-lieu", "Basin",
+                  "Total", "AF per acre", "Baseline total", "Change"]
+    with st.expander("Field table (top 25 by the mapped value)", expanded=False):
+        st.dataframe(
+            g.sort_values(column, ascending=False, key=lambda s: s.abs() if diverging else s)[table_cols].head(25),
+            hide_index=True,
+            use_container_width=True,
+            column_config={c: st.column_config.NumberColumn(format="%.2f")
+                           for c in ["ACRES", "On-farm", "In-lieu", "Basin", "Total", "AF per acre", "Baseline total", "Change"]},
+        )
+    d1, d2 = st.columns(2)
+    slug = "".join(ch if ch.isalnum() else "_" for ch in map_pick).strip("_").lower()
+    d1.download_button(
+        "Download fields with results (GeoJSON)",
+        g.drop(columns=["fill", "tt_total", "tt_acre", "tt_change"]).to_json(),
+        f"oak_valley_{slug}_{map_climate}.geojson",
+        "application/geo+json",
+    )
+    d2.download_button(
+        "Download field table (CSV)",
+        g[table_cols].to_csv(index=False),
+        f"oak_valley_{slug}_{map_climate}.csv",
+        "text/csv",
+    )
 
 # --------------------------------------------------------------------------- detail
 

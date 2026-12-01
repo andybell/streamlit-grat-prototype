@@ -44,11 +44,25 @@ Point the app at this repository with `app.py` as the main file. Dependencies in
 | --- | --- |
 | `scenarios.py` | The `Scenario` definition and the levers that turn it into GRAT inputs |
 | `engine.py` | Runs scenarios in parallel, caches results in `.cache/`, builds the comparison |
+| `geo.py` | Joins field-level results back to the Oak Valley shapefile (on `GRATID`) for the map |
 | `app.py` | Streamlit front end |
 | `tests/` | Checks that each lever changes the inputs it should |
 
 Saved scenarios are written to `saved_scenarios.json`. Cached runs go in `.cache/`; delete
 that folder after changing a lever's logic, or bump `CACHE_VERSION` in `engine.py`.
+
+## Field map
+
+The **Field map** tab draws every site polygon from the Oak Valley shapefile, coloured by its
+modelled recharge. You can show recharge per acre, total recharge, or the change against the
+baseline. Values are averaged over all years or the dry years, or shown for a single water year.
+Hover over a field for its crop, soil, how it takes part and its recharge.
+
+Field-level recharge is summed from the same per-site arrays GRAT's own reports use, and the
+fields add up exactly to the annual totals. The joined layer can be downloaded as GeoJSON
+(WGS84, with every original attribute) or as CSV.
+
+Basins added by a scenario have no polygon, so they are not drawn on the map.
 
 ## Assumptions to confirm
 

@@ -29,7 +29,7 @@ from grat.reports.selector import report_picker
 from scenarios import CLIMATES, Scenario, build_model_inputs, climate_inputs
 
 CACHE_DIR = Path(__file__).parent / ".cache"
-CACHE_VERSION = 1  # bump when the levers or the metrics change meaning
+CACHE_VERSION = 2  # bump when the levers or the metrics change meaning
 MAX_WORKERS = int(os.environ.get("GRAT_MAX_WORKERS", 2))
 GRAT_VERSION = version("grat")
 
@@ -48,6 +48,21 @@ def _cache_path(scn: Scenario, climate: str):
     return CACHE_DIR / f"{hashlib.sha1(key.encode()).hexdigest()[:16]}.pkl"
 
 
+def site_recharge(year, sites):
+    """Recharge (AF) for each field and basin in one water year. Canals are skipped."""
+    rows = []
+    for site in sites:
+        if site.recharge_type == "Canal":
+            continue
+        if site.recharge_type == "Basin":
+            rows.append((year, site.grat_id, 0.0, 0.0, float(site.daily_recharge_volumes.sum())))
+        else:
+            ofr = float(site.ofr_daily_recharge_volumes.sum())
+            il = float(site.in_lieu_daily_recharge_volumes.sum())
+            rows.append((year, site.grat_id, ofr, il, 0.0))
+    return rows
+
+
 def run_one(scn: Scenario, climate: str, use_cache=True):
     """Runs one scenario under one climate, every water year.
 
@@ -57,6 +72,8 @@ def run_one(scn: Scenario, climate: str, use_cache=True):
         - "bottleneck_days": one row per water year, one column per bottleneck name,
           counting days the bottleneck's capacity was fully used
         - "enrolment": acreage taking part (see `scenarios.apply_scenario`)
+        - "sites": one row per (water year, field or basin): recharge in AF by type,
+          summed from the same per-site arrays GRAT's own reports use
     """
     path = _cache_path(scn, climate)
     if use_cache and path.exists():
@@ -65,7 +82,7 @@ def run_one(scn: Scenario, climate: str, use_cache=True):
     inputs = build_model_inputs(scn, climate)
     enrolment = inputs.pop("enrolment")
     names = {b.bottleneck_id: b.name for b in inputs["raw_bottlenecks"]}
-    annual, bottleneck_days = [], []
+    annual, bottleneck_days, site_rows = [], [], []
 
     def on_year(year, sites, raw_wafr, wafr, bottlenecks, transfer_limits):
         built = report_picker(["annual_summary_recharge"], None, year, sites, raw_wafr, wafr, bottlenecks)
@@ -75,6 +92,7 @@ def run_one(scn: Scenario, climate: str, use_cache=True):
             for bid in set(day):
                 counts[names[bid]] += 1
         bottleneck_days.append({"Year": year, **counts})
+        site_rows.extend(site_recharge(year, sites))
 
     start_analysis(on_year=on_year, rma_sort=True, **inputs)
 
@@ -87,6 +105,7 @@ def run_one(scn: Scenario, climate: str, use_cache=True):
         "annual": df[keep],
         "bottleneck_days": pd.DataFrame(bottleneck_days),
         "enrolment": enrolment,
+        "sites": pd.DataFrame(site_rows, columns=["Year", "grat_id", "On-farm", "In-lieu", "Basin"]),
     }
     CACHE_DIR.mkdir(exist_ok=True)
     path.write_bytes(pickle.dumps(result))
